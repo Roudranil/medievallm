@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=70.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "medievallm"
+version = "0.1.0"
+description = "A silly and educational attempt to build a small LM from scratch"
+authors = [
+    { name = "Roudranil Das" }
+]
+requires-python = ">=3.10"
+
+[tool.setuptools]
+packages = ["medievallm"]
