@@ -9,13 +9,13 @@ from tqdm import tqdm
 from unidecode import unidecode
 
 
-class TinyBPE:
+class MedievalLMTokenizer:
     """
     Minimal refactor of the provided BPE training snippet into a class.
     Preserves the original algorithm/logic exactly while exposing configuration.
 
     Usage:
-        trainer = TinyBPE(text)
+        trainer = MedievalLMTokenizer(text)
         vocab, vocab_to_str, merged_pairs = trainer.train()
     """
 
