@@ -1,10 +1,10 @@
 import datetime
 import json
 import logging
-import string
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 import regex as re
 from tqdm import tqdm
 from unidecode import unidecode
@@ -60,21 +60,29 @@ class MedievalLMTokenizer:
         else:
             self.splitting_pattern = splitting_pattern
 
-        # Default special tokens exactly as provided
         if special_tokens is None:
+            self.unk_token = "<UNK>"  # Unknown token
+            self.pad_token = "<PAD>"  # Padding token
+            self.bos_token = "<BOS>"  # Beginning of sequence
+            self.eos_token = "<EOS>"  # End of sequence
+            self.modern_token = "<USER>"  # Modern English input
+            self.shakespeare_token = "<SHAKESPEARE>"  # Shakespearean output
+            self.speaker_start = "<SPEAKER>"  # Character speaking
+            self.speaker_end = "</SPEAKER>"  # Character speaking
+            self.dialog_start = "<DIALOG>"  # Stage directions
+            self.dialog_end = "</DIALOG>"  # Stage directions
+
             self.special_tokens = [
-                "<|UNK|>",  # Unknown token - for out-of-vocabulary words
-                "<|PAD|>",  # Padding token - for batching sequences of different lengths
-                "<|BOS|>",  # Beginning of sequence - marks start of text
-                "<|EOS|>",  # End of sequence - marks end of text
-                # for chat models
-                "<|SYSTEM|>",  # System message/instructions
-                "<|END_TURN|>",  # End of conversational turn
-                # shakespearean dialog spefic
-                "<|MODERN|>",  # Modern English input
-                "<|SHAKESPEARE|>",  # Shakespearean output
-                "<|CHARACTER|>",  # Character speaking
-                "<|DIALOG|>",  # Stage directions
+                self.unk_token,
+                self.pad_token,
+                self.bos_token,
+                self.eos_token,
+                self.modern_token,
+                self.shakespeare_token,
+                self.speaker_start,
+                self.speaker_end,
+                self.dialog_start,
+                self.dialog_end,
             ]
         else:
             self.special_tokens = special_tokens
@@ -90,30 +98,79 @@ class MedievalLMTokenizer:
             _ = self.load(base_path=self.base_path)
 
     def _merge(
-        self, subwords_tokens: list[list], most_frequent_pair: tuple, new_token: int
-    ) -> list[list]:
+        self,
+        subwords_tokens: List[List[int]],
+        most_frequent_pair: Tuple[int, int],
+        new_token: int,
+        pair_counts: Optional[Dict[Tuple[int, int], int]] = None,
+    ) -> Tuple[List[List[int]], Dict[Tuple[int, int], int]]:
         """
-        Returns: merged_subwords_tokens
+        Merge occurrences of `most_frequent_pair` in subwords_tokens into `new_token`.
+
+        If pair_counts is not provided, a defaultdict(int) is created and initialized
+        with counts of all adjacent pairs in `subwords_tokens`.
+
+        The function updates pair_counts in-place to reflect the removals/additions
+        of adjacent pairs caused by each merge and returns (merged_subwords_tokens, pair_counts).
+
+        Args:
+            subwords_tokens: list of tokenized subword sequences (lists of ints)
+            most_frequent_pair: the pair (a, b) to merge
+            new_token: integer id to use for the merged token
+            pair_counts: optional dict mapping (token_i, token_j) -> count
+
+        Returns:
+            (merged_subwords_tokens, pair_counts)
         """
-        merged_subwords_tokens = []
+        if pair_counts is None:
+            pair_counts = defaultdict(int)
+        a, b = most_frequent_pair
+        merged_subwords_tokens: List[List[int]] = []
         for subsequence in subwords_tokens:
-            if len(subsequence) >= 2:
-                merged_subsequence = []
-                i = 0
-                while i < len(subsequence):
-                    if (i <= (len(subsequence) - 2)) and (
-                        (subsequence[i], subsequence[i + 1]) == most_frequent_pair
-                    ):
-                        merged_subsequence.append(new_token)
-                        i += 2
-                    else:
-                        merged_subsequence.append(subsequence[i])
-                        i += 1
-            else:
-                merged_subsequence = subsequence
+            # short-circuit for very short sequences
+            if len(subsequence) < 2:
+                # copy to avoid mutating input lists
+                merged_subwords_tokens.append(list(subsequence))
+                continue
+
+            merged_subsequence: List[int] = []
+            i = 0
+            L = len(subsequence)
+
+            while i < L:
+                # If we can merge at this position
+                if (i <= L - 2) and ((subsequence[i], subsequence[i + 1]) == (a, b)):
+                    # neighbors in the original subsequence (before this merge)
+                    prev_token = merged_subsequence[-1] if i - 1 >= 0 else None
+                    next_token = subsequence[i + 2] if i + 2 < L else None
+
+                    # decrement counts for pairs that will disappear:
+                    # (prev, a), (a, b), (b, next)
+                    if prev_token is not None:
+                        pair_counts[(prev_token, subsequence[i])] -= 1
+                    pair_counts[(subsequence[i], subsequence[i + 1])] -= 1
+                    if next_token is not None:
+                        pair_counts[(subsequence[i + 1], next_token)] -= 1
+
+                    # increment counts for newly created pairs: (prev, new_token), (new_token, next)
+                    if prev_token is not None:
+                        pair_counts[(prev_token, new_token)] += 1
+                    if next_token is not None:
+                        pair_counts[(new_token, next_token)] += 1
+
+                    # append the merged token
+                    merged_subsequence.append(new_token)
+                    i += 2  # skip the merged pair
+                else:
+                    # no merge here; append the current token
+                    # but we should be careful to keep counts consistent:
+                    # when we move past a single token not merged, nothing changes to pair counts
+                    merged_subsequence.append(subsequence[i])
+                    i += 1
+
             merged_subwords_tokens.append(merged_subsequence)
 
-        return merged_subwords_tokens
+        return merged_subwords_tokens, pair_counts
 
     def train(self, text: str, base_path: str = "."):
         """
@@ -126,75 +183,70 @@ class MedievalLMTokenizer:
 
         # get the tokens and the vocab
         all_tokens = [token for subword in subwords_tokens for token in subword]
-        extra_chars = (
-            set(string.punctuation) | set(string.digits) | set(string.ascii_lowercase)
-        )
-        extra_ids = {ord(c) for c in extra_chars}
-        vocab = sorted(set(all_tokens) | extra_ids)
-        vocab_to_str = {v: chr(v) for v in vocab}
+        self.vocab = list(range(256))
+        self.vocab_to_str = {v: chr(v) for i, v in enumerate(self.vocab)}
 
         merged_pairs = {}
 
         if self.verbose:
             all_tokens = [token for subword in subwords_tokens for token in subword]
             self.print_func(f"Initial vocab stats:")
-            self.print_func(f"  Unique bytes in text: {len(vocab)}")
+            self.print_func(f"  Unique bytes in text: {len(self.vocab)}")
             self.print_func(f"  Total tokens: {len(all_tokens)}")
             self.print_func(f"  Subwords: {len(subwords_tokens)}")
             self.print_func(f"  Target vocab size: {self.max_token_threshold}")
             self.print_func(f"  Min merge threshold: {self.min_merge_threshold}")
-            self.print_func()
             self.print_func("Starting BPE merging...")
             self.print_func("Pair\t\t\tFreq\tNew Token\tToken String\t\tVocab Size")
             self.print_func("-" * 80)
 
-        next_token = max(vocab) + 1 if vocab else 0
-
-        while len(vocab) < self.max_token_threshold:
-            pair_counts = Counter()
-            for tokens in subwords_tokens:
-                for i in range(len(tokens) - 1):
-                    pair = (tokens[i], tokens[i + 1])
-                    pair_counts[pair] += 1
+        next_token = max(self.vocab) + 1 if self.vocab else 0
+        self.verbose and self.print_func(f"{next_token = }")
+        pair_counts = Counter()
+        for tokens in subwords_tokens:
+            for i in range(len(tokens) - 1):
+                pair = (tokens[i], tokens[i + 1])
+                pair_counts[pair] += 1
+        while len(self.vocab) < self.max_token_threshold:
             if not pair_counts:
                 break
             most_frequent_pair, actual_count = pair_counts.most_common(1)[0]
             if actual_count <= self.min_merge_threshold:
                 break
-            subwords_tokens = self._merge(
-                subwords_tokens, most_frequent_pair, next_token
+            subwords_tokens, pair_counts = self._merge(
+                subwords_tokens, most_frequent_pair, next_token, pair_counts
             )
             new_token_string = (
-                vocab_to_str[most_frequent_pair[0]]
-                + vocab_to_str[most_frequent_pair[1]]
+                self.vocab_to_str[most_frequent_pair[0]]
+                + self.vocab_to_str[most_frequent_pair[1]]
             )
-            vocab.append(next_token)
-            vocab_to_str[next_token] = new_token_string
+            self.vocab.append(next_token)
+            self.vocab_to_str[next_token] = new_token_string
             merged_pairs[most_frequent_pair] = next_token
             if self.verbose:
                 self.print_func(
-                    f"{most_frequent_pair}\t\t{actual_count}\t{next_token}\t\t'{new_token_string}'\t\t\t{len(vocab)}"
+                    f"{most_frequent_pair}\t\t{actual_count}\t{next_token}\t\t'{new_token_string}'\t\t\t{len(self.vocab)}"
                 )
             next_token += 1
         special_token_to_str = {
-            i + max(vocab) + 1: v for i, v in enumerate(self.special_tokens)
+            i + max(self.vocab) + 1: v for i, v in enumerate(self.special_tokens)
         }
-        vocab_to_str.update(special_token_to_str)
-        vocab.extend(list(special_token_to_str.keys()))
+        self.vocab_to_str.update(special_token_to_str)
+        self.vocab.extend(list(special_token_to_str.keys()))
 
         if self.verbose:
             self.print_func("-" * 80)
-            self.print_func(f"BPE training completed. Final vocab size: {len(vocab)}")
+            self.print_func(
+                f"BPE training completed. Final vocab size: {len(self.vocab)}"
+            )
 
         # Persist state back to object
-        self.vocab = vocab
-        self.vocab_to_str = vocab_to_str
         self.merged_pairs = merged_pairs
 
         if self.base_path is not None:
             self.save(self.base_path, self.vocab, self.vocab_to_str, self.merged_pairs)
 
-        return vocab, vocab_to_str, merged_pairs
+        return self.vocab, self.vocab_to_str, merged_pairs
 
     def _get_byte_encoder(self):
         """GPT-2 style byte-to-unicode mapping for safely representing bytes as strings"""
@@ -382,10 +434,10 @@ class MedievalLMTokenizer:
         splitting_pattern: str,
         segment: str,
         sorted_pairs: list | dict,
-        normalise: bool = True,
+        normalise: bool = False,
     ):
         """smol convience function to encode a contiguous block of text."""
-        # normalise the segmen
+        # normalise the segment
         if normalise:
             segment = unidecode(segment.lower())
 
@@ -399,7 +451,7 @@ class MedievalLMTokenizer:
     def encode(
         self,
         text: str,
-        normalise: bool = True,
+        normalise: bool = False,
     ) -> List[int]:
         """
         Encode text to BPE tokens using learned merged pairs.
@@ -412,11 +464,11 @@ class MedievalLMTokenizer:
             List of int tokens
         """
 
-        # Create reverse mapping for special tokens (only tokens starting with <| and ending with |>)
+        # Create reverse mapping for special tokens (only tokens starting with < and ending with >)
         special_token_to_id = {
             token_str: token_id
             for token_id, token_str in self.vocab_to_str.items()
-            if token_str.startswith("<|") and token_str.endswith("|>")
+            if token_str.startswith("<") and token_str.endswith(">")
         }
         sorted_pairs = self.merged_pairs.items()
 
@@ -448,3 +500,34 @@ class MedievalLMTokenizer:
         """
         # Map each token to its string representation and concatenate
         return "".join(self.vocab_to_str[token] for token in tokens)
+
+    def tokenize(
+        self, texts: list[str], padding_direction: str = "left", max_length: int = 128
+    ):
+        # since we dont have the vocab number for the special tokens
+        # this is a hacky way to get that
+        # then we can use it in token_to_id
+        special_token_to_id = {
+            token_str: token_id
+            for token_id, token_str in self.vocab_to_str.items()
+            if token_str.startswith("<") and token_str.endswith(">")
+        }
+        pad_id = self.token_to_id[special_token_to_id[self.pad_token]]
+        encoded = [self.encode(t)[:max_length] for t in texts]
+        # pre allocate numpy arrays
+        batch_size = len(encoded)
+        input_ids = np.full((batch_size, max_length), pad_id, dtype=np.int32)
+        attention_mask = np.zeros((batch_size, max_length), dtype=np.int32)
+        # fill in the input_ids and attention_mask
+        for i, seq in enumerate(encoded):
+            length = len(seq)
+            if padding_direction == "right":
+                input_ids[i, :length] = seq
+                attention_mask[i, :length] = 1
+            elif padding_direction == "left":
+                input_ids[i, -length:] = seq
+                attention_mask[i, -length:] = 1
+            else:
+                raise ValueError("padding_direction must be 'left' or 'right'")
+
+        return input_ids, attention_mask
