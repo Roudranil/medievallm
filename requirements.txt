@@ -1,0 +1,6 @@
+unidecode
+tqdm
+regex
+torch
+lightning
+torchmetrics
