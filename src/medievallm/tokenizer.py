@@ -1,5 +1,6 @@
 import datetime
 import json
+import logging
 import string
 from collections import Counter
 from typing import Dict, List, Optional, Tuple
@@ -28,6 +29,7 @@ class MedievalLMTokenizer:
         text: str = None,
         base_path: str = None,
         verbose: bool = True,
+        logger: logging.Logger = None,
     ):
         """
         Parameters mirror the original snippet, defaults set to your example.
@@ -43,6 +45,11 @@ class MedievalLMTokenizer:
         self.max_token_threshold = max_token_threshold
         self.verbose = verbose
         self.base_path = base_path
+        if verbose:
+            if logger:
+                self.print_func = logger.info
+            else:
+                self.print_func = print
 
         # Default splitting pattern is exactly as in the snippet
         if splitting_pattern is None:
@@ -130,16 +137,16 @@ class MedievalLMTokenizer:
 
         if self.verbose:
             all_tokens = [token for subword in subwords_tokens for token in subword]
-            print(f"Initial vocab stats:")
-            print(f"  Unique bytes in text: {len(vocab)}")
-            print(f"  Total tokens: {len(all_tokens)}")
-            print(f"  Subwords: {len(subwords_tokens)}")
-            print(f"  Target vocab size: {self.max_token_threshold}")
-            print(f"  Min merge threshold: {self.min_merge_threshold}")
-            print()
-            print("Starting BPE merging...")
-            print("Pair\t\t\tFreq\tNew Token\tToken String\t\tVocab Size")
-            print("-" * 80)
+            self.print_func(f"Initial vocab stats:")
+            self.print_func(f"  Unique bytes in text: {len(vocab)}")
+            self.print_func(f"  Total tokens: {len(all_tokens)}")
+            self.print_func(f"  Subwords: {len(subwords_tokens)}")
+            self.print_func(f"  Target vocab size: {self.max_token_threshold}")
+            self.print_func(f"  Min merge threshold: {self.min_merge_threshold}")
+            self.print_func()
+            self.print_func("Starting BPE merging...")
+            self.print_func("Pair\t\t\tFreq\tNew Token\tToken String\t\tVocab Size")
+            self.print_func("-" * 80)
 
         next_token = max(vocab) + 1 if vocab else 0
 
@@ -165,7 +172,7 @@ class MedievalLMTokenizer:
             vocab_to_str[next_token] = new_token_string
             merged_pairs[most_frequent_pair] = next_token
             if self.verbose:
-                print(
+                self.print_func(
                     f"{most_frequent_pair}\t\t{actual_count}\t{next_token}\t\t'{new_token_string}'\t\t\t{len(vocab)}"
                 )
             next_token += 1
@@ -176,8 +183,8 @@ class MedievalLMTokenizer:
         vocab.extend(list(special_token_to_str.keys()))
 
         if self.verbose:
-            print("-" * 80)
-            print(f"BPE training completed. Final vocab size: {len(vocab)}")
+            self.print_func("-" * 80)
+            self.print_func(f"BPE training completed. Final vocab size: {len(vocab)}")
 
         # Persist state back to object
         self.vocab = vocab
@@ -228,15 +235,15 @@ class MedievalLMTokenizer:
             version = datetime.datetime.now().strftime("%Y%m%d")
 
         if self.verbose:
-            print(f"[save] Starting save() -> base_path: {base_path}")
-            print(
+            self.print_func(f"[save] Starting save() -> base_path: {base_path}")
+            self.print_func(
                 f"[save] Vocab entries: {len(vocab)}; Merged pairs: {len(merged_pairs)}"
             )
 
         byte_encoder = self._get_byte_encoder()
 
         if self.verbose:
-            print("[save] Converting vocab_to_str using byte encoder...")
+            self.print_func("[save] Converting vocab_to_str using byte encoder...")
 
         # Convert vocab_to_str using byte encoding
         encoded_vocab_to_str = {}
@@ -249,14 +256,14 @@ class MedievalLMTokenizer:
             # Print a few examples as progress (first 5) and then occasional progress
             if self.verbose:
                 if idx < 5:
-                    print(
+                    self.print_func(
                         f"[save] Encoded example {idx + 1}: token_id={token_id} -> {encoded_str!r}"
                     )
                 elif (idx + 1) % 1000 == 0:
-                    print(f"[save] Encoded {idx + 1} vocab entries...")
+                    self.print_func(f"[save] Encoded {idx + 1} vocab entries...")
 
         if self.verbose:
-            print(
+            self.print_func(
                 f"[save] Finished encoding {len(encoded_vocab_to_str)} vocab entries."
             )
 
@@ -264,18 +271,20 @@ class MedievalLMTokenizer:
         encoder = {encoded_vocab_to_str[token_id]: token_id for token_id in vocab}
         vocab_path = f"{base_path}_vocab.json"
         if self.verbose:
-            print(
+            self.print_func(
                 f"[save] Writing vocab to {vocab_path} (encoded_string -> token_id)..."
             )
         with open(vocab_path, "w", encoding="utf-8") as f:
             json.dump(encoder, f, ensure_ascii=False, indent=2)
         if self.verbose:
-            print(f"[save] Wrote vocab to {vocab_path} (entries: {len(encoder)}).")
+            self.print_func(
+                f"[save] Wrote vocab to {vocab_path} (entries: {len(encoder)})."
+            )
 
         # Save merges.txt using encoded strings
         merges_path = f"{base_path}_merges.txt"
         if self.verbose:
-            print(
+            self.print_func(
                 f"[save] Writing merges to {merges_path} (human-readable encoded pairs)..."
             )
         with open(merges_path, "w", encoding="utf-8") as f:
@@ -287,30 +296,30 @@ class MedievalLMTokenizer:
 
                 # small progress prints for merges
                 if self.verbose and i < 5:
-                    print(
+                    self.print_func(
                         f"[save] Merge example {i + 1}: {token1_encoded} + {token2_encoded} -> token_id={token_id}"
                     )
 
         if self.verbose:
-            print(
+            self.print_func(
                 f"[save] Wrote merges to {merges_path} (entries: {len(merged_pairs)})."
             )
-            print("[save] Completed save().")
+            self.print_func("[save] Completed save().")
 
     def load(self, base_path: str):
         if self.verbose:
-            print(f"[load] Starting load() -> base_path: {base_path}")
+            self.print_func(f"[load] Starting load() -> base_path: {base_path}")
 
         byte_decoder = self._get_byte_decoder()
 
         # Load vocab.json
         vocab_path = f"{base_path}_vocab.json"
         if self.verbose:
-            print(f"[load] Reading vocab file: {vocab_path}")
+            self.print_func(f"[load] Reading vocab file: {vocab_path}")
         with open(vocab_path, "r", encoding="utf-8") as f:
             encoder = json.load(f)
         if self.verbose:
-            print(f"[load] Loaded encoder with {len(encoder)} entries.")
+            self.print_func(f"[load] Loaded encoder with {len(encoder)} entries.")
 
         # Decode back to original strings
         vocab_to_str = {}
@@ -322,20 +331,20 @@ class MedievalLMTokenizer:
 
             if self.verbose:
                 if idx < 5:
-                    print(
+                    self.print_func(
                         f"[load] Decoded example {idx+1}: token_id={token_id} -> {original_str!r}"
                     )
                 elif (idx + 1) % 1000 == 0:
-                    print(f"[load] Decoded {idx+1} vocab entries...")
+                    self.print_func(f"[load] Decoded {idx+1} vocab entries...")
 
         vocab = sorted(vocab_to_str.keys())
         if self.verbose:
-            print(f"[load] Finished decoding vocab (size={len(vocab)}).")
+            self.print_func(f"[load] Finished decoding vocab (size={len(vocab)}).")
 
         # Load merges.txt
         merges_path = f"{base_path}_merges.txt"
         if self.verbose:
-            print(f"[load] Reading merges file: {merges_path}")
+            self.print_func(f"[load] Reading merges file: {merges_path}")
         merged_pairs = {}
         next_token = max(vocab) + 1
 
@@ -353,14 +362,14 @@ class MedievalLMTokenizer:
                     next_token += 1
 
                     if self.verbose and i < 5:
-                        print(
+                        self.print_func(
                             f"[load] Merge example {i+1}: {token1_str}+{token2_str} "
                             f"-> token_id={merged_pairs[(token1_id, token2_id)]}"
                         )
 
         if self.verbose:
-            print(f"[load] Loaded {len(merged_pairs)} merge rules.")
-            print("[load] Completed load().")
+            self.print_func(f"[load] Loaded {len(merged_pairs)} merge rules.")
+            self.print_func("[load] Completed load().")
 
         self.vocab = vocab
         self.vocab_to_str = vocab_to_str
