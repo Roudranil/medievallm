@@ -1,3 +1,4 @@
+import datetime
 import json
 import string
 from collections import Counter
@@ -209,13 +210,22 @@ class TinyBPE:
         byte_encoder = self._get_byte_encoder()
         return {v: k for k, v in byte_encoder.items()}
 
-    def save(self, base_path: str, vocab=None, vocab_to_str=None, merged_pairs=None):
+    def save(
+        self,
+        base_path: str,
+        vocab: list | set = None,
+        vocab_to_str: dict = None,
+        merged_pairs: dict | list = None,
+        version: str = None,
+    ):
         if vocab is None:
             vocab = self.vocab
         if vocab_to_str is None:
             vocab_to_str = self.vocab_to_str
         if merged_pairs is None:
             merged_pairs = self.merged_pairs
+        if version is None:
+            version = datetime.datetime.now().strftime("%Y%m%d")
 
         if self.verbose:
             print(f"[save] Starting save() -> base_path: {base_path}")
@@ -269,7 +279,7 @@ class TinyBPE:
                 f"[save] Writing merges to {merges_path} (human-readable encoded pairs)..."
             )
         with open(merges_path, "w", encoding="utf-8") as f:
-            f.write("#version: 0.2\n")
+            f.write(f"#version: {version}\n")
             for i, (pair, token_id) in enumerate(merged_pairs.items()):
                 token1_encoded = encoded_vocab_to_str[pair[0]]
                 token2_encoded = encoded_vocab_to_str[pair[1]]
