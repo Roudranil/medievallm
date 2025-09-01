@@ -28,7 +28,7 @@ class MedievalLMTokenizer:
         special_tokens: Optional[List[str]] = None,
         text: str = None,
         base_path: str = None,
-        verbose: bool = True,
+        verbose: int = 1,
         logger: logging.Logger = None,
     ):
         """
@@ -67,10 +67,10 @@ class MedievalLMTokenizer:
             self.eos_token = "<EOS>"  # End of sequence
             self.modern_token = "<USER>"  # Modern English input
             self.shakespeare_token = "<SHAKESPEARE>"  # Shakespearean output
-            self.speaker_start = "<SPEAKER>"  # Character speaking
-            self.speaker_end = "</SPEAKER>"  # Character speaking
-            self.dialog_start = "<DIALOG>"  # Stage directions
-            self.dialog_end = "</DIALOG>"  # Stage directions
+            self.speaker_start_token = "<SPEAKER>"  # Character speaking
+            self.speaker_end_token = "</SPEAKER>"  # Character speaking
+            self.dialog_start_token = "<DIALOG>"  # Stage directions
+            self.dialog_end_token = "</DIALOG>"  # Stage directions
 
             self.special_tokens = [
                 self.unk_token,
@@ -79,10 +79,10 @@ class MedievalLMTokenizer:
                 self.eos_token,
                 self.modern_token,
                 self.shakespeare_token,
-                self.speaker_start,
-                self.speaker_end,
-                self.dialog_start,
-                self.dialog_end,
+                self.speaker_start_token,
+                self.speaker_end_token,
+                self.dialog_start_token,
+                self.dialog_end_token,
             ]
         else:
             self.special_tokens = special_tokens
@@ -172,14 +172,27 @@ class MedievalLMTokenizer:
 
         return merged_subwords_tokens, pair_counts
 
+    def _token_id_mapping(self):
+        self.id_to_token = self.vocab_to_str
+        self.token_to_id = {v: k for k, v in self.id_to_token.items()}
+
+    def _split_data(self, text):
+        subwords = re.findall(self.splitting_pattern, text)
+        subwords_tokens = [list(word.encode("utf-8")) for word in subwords]
+        if self.verbose >= 2:
+            self.print_func(f"After splitting:")
+            self.print_func(f"{len(subwords_tokens) = }")
+            for i in range(min(len(subwords), 5)):
+                self.print_func(f"{subwords[i]} -> {subwords_tokens[i]}")
+        return subwords_tokens
+
     def train(self, text: str, base_path: str = "."):
         """
         Run the BPE training loop and return (vocab, vocab_to_str, merged_pairs)
         Preserves printing and logic of the original snippet.
         """
         # split the text into subwords
-        subwords = re.findall(self.splitting_pattern, text)
-        subwords_tokens = [list(word.encode("utf-8")) for word in subwords]
+        subwords_tokens = self._split_data(text)
 
         # get the tokens and the vocab
         all_tokens = [token for subword in subwords_tokens for token in subword]
@@ -426,27 +439,9 @@ class MedievalLMTokenizer:
         self.vocab = vocab
         self.vocab_to_str = vocab_to_str
         self.merged_pairs = merged_pairs
+        self._token_id_mapping()
 
         return vocab, vocab_to_str, merged_pairs
-
-    def _encode_segment(
-        self,
-        splitting_pattern: str,
-        segment: str,
-        sorted_pairs: list | dict,
-        normalise: bool = False,
-    ):
-        """smol convience function to encode a contiguous block of text."""
-        # normalise the segment
-        if normalise:
-            segment = unidecode(segment.lower())
-
-        subwords = re.findall(splitting_pattern, segment)
-        subwords_tokens = [list(word.encode("utf-8")) for word in subwords]
-        for pair, new_token in tqdm(sorted_pairs, position=1, leave=False):
-            subwords_tokens = self._merge(subwords_tokens, pair, new_token)
-        segment_tokens = [token for subword in subwords_tokens for token in subword]
-        return segment_tokens
 
     def encode(
         self,
@@ -468,7 +463,7 @@ class MedievalLMTokenizer:
         special_token_to_id = {
             token_str: token_id
             for token_id, token_str in self.vocab_to_str.items()
-            if token_str.startswith("<") and token_str.endswith(">")
+            if token_str in self.special_tokens
         }
         sorted_pairs = self.merged_pairs.items()
 
@@ -476,17 +471,20 @@ class MedievalLMTokenizer:
         special_patterns = [re.escape(token) for token in special_token_to_id.keys()]
         special_regex = "(" + "|".join(special_patterns) + ")"
         segments = re.split(special_regex, text)
+        self.verbose and self.print_func(f"{len(segments) = }")
         all_tokens = []
         for segment in tqdm(segments, position=0):
             if segment in special_token_to_id:
                 # This segment is a special token - add its ID directly
                 all_tokens.append(special_token_to_id[segment])
             elif segment:  # Non-empty regular text segment
-                all_tokens.extend(
-                    self._encode_segment(
-                        self.splitting_pattern, segment, sorted_pairs, normalise
-                    )
-                )
+                subwords_tokens = self._split_data(segment)
+                for pair, new_token in tqdm(sorted_pairs, position=1, leave=False):
+                    subwords_tokens, _ = self._merge(subwords_tokens, pair, new_token)
+                segment_tokens = [
+                    token for subword in subwords_tokens for token in subword
+                ]
+                all_tokens.extend(segment_tokens)
         return all_tokens
 
     def decode(self, tokens: List[int]) -> str:
