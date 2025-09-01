@@ -4,9 +4,9 @@ import re
 import pandas as pd
 from unidecode import unidecode
 
-# Input folder where book folders live
-DATA_DIR = "../../data/shakespeare"
-OUTPUT_FILE = "../../data/dialogs.txt"
+# # Input folder where book folders live
+# DATA_DIR = "../../data/shakespeare"
+# OUTPUT_FILE = "../../data/dialogs.txt"
 
 
 def format_dialog(
@@ -30,7 +30,16 @@ def format_dialog(
     return formatted
 
 
-def build_dataset(data_dir: str, output_file: str):
+def build_dataset(
+    data_dir: str,
+    output_file: str,
+    bos_token: str = "",
+    eos_token: str = "",
+    speaker_start: str = "",
+    speaker_end: str = "",
+    dialog_start: str = "",
+    dialog_end: str = "",
+):
     lines = []
 
     for book in os.listdir(data_dir):
@@ -52,7 +61,16 @@ def build_dataset(data_dir: str, output_file: str):
                 if not speaker or not original_text:
                     continue
 
-                line = format_dialog(speaker, original_text)
+                line = format_dialog(
+                    speaker,
+                    original_text,
+                    bos_token,
+                    eos_token,
+                    speaker_start,
+                    speaker_end,
+                    dialog_start,
+                    dialog_end,
+                )
                 lines.append(line)
 
     # Save all dialogs into one text file
@@ -64,4 +82,4 @@ def build_dataset(data_dir: str, output_file: str):
 
 
 # Run
-build_dataset(DATA_DIR, OUTPUT_FILE)
+# build_dataset(DATA_DIR, OUTPUT_FILE)
